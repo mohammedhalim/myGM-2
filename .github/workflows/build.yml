@@ -1,0 +1,63 @@
+name: Build APK from zip
+on:
+  push:
+    paths: ['*.zip']
+  workflow_dispatch:
+
+defaults:
+  run:
+    working-directory: work/wrestling-gm
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Unpack the project zip
+        working-directory: .
+        run: unzip -q "$(ls wrestling-gm*.zip | sort -V | tail -1)" -d work
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Convert images (only if images*.zip files were uploaded)
+        run: |
+          if ls ../../images*.zip >/dev/null 2>&1; then
+            mkdir -p src_images
+            for z in ../../images*.zip; do unzip -ojq "$z" -d src_images; done
+            pip install pillow
+            python3 tools/rename_images.py src_images --apply || true
+            python3 tools/prepare_images.py src_images
+          fi
+
+      - run: npm install
+      - run: npm test
+      - run: npm run check
+
+      - name: Bundle the Cairo font
+        run: |
+          mkdir -p www/fonts
+          for w in 400 700; do
+            cp node_modules/@fontsource/cairo/files/cairo-arabic-$w-normal.woff2 www/fonts/cairo-arabic-$w.woff2
+            cp node_modules/@fontsource/cairo/files/cairo-latin-$w-normal.woff2 www/fonts/cairo-latin-$w.woff2
+          done
+
+      - name: Create the Android project
+        run: |
+          [ -d android ] || npx cap add android
+          npx cap sync android
+
+      - name: Build debug APK
+        working-directory: work/wrestling-gm/android
+        run: ./gradlew assembleDebug
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wrestling-gm-debug-apk
+          path: work/wrestling-gm/android/app/build/outputs/apk/debug/app-debug.apk
